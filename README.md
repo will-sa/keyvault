@@ -177,7 +177,10 @@ The workflow needs the signing certificate as a secret (see the comments in the 
 
 ```bash
 make test   # tests use throwaway keychains and never touch yours
+make hooks  # once per clone: check for private information before every commit
 ```
+
+`scripts/check-private.sh` rejects e-mail addresses, AWS access keys and account numbers, private keys, real home directories and a commit author that is not a GitHub noreply address. CI runs it on every push. Add your own words (company or account names) to `.git/info/private-words`, one per line. Git never commits or pushes that file.
 
 ## License
 

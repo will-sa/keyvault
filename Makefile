@@ -39,3 +39,10 @@ install: build
 test:
 	go vet ./...
 	go test -race ./...
+
+# Run scripts/check-private.sh before every commit in this clone.
+.PHONY: hooks
+hooks:
+	printf '#!/bin/sh\nexec scripts/check-private.sh\n' > .git/hooks/pre-commit
+	chmod +x .git/hooks/pre-commit
+	@echo "pre-commit check installed"

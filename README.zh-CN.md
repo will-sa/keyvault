@@ -176,7 +176,10 @@ git tag v0.2.0 && git push origin v0.2.0
 
 ```bash
 make test   # 测试使用临时钥匙串，不会碰你的钥匙串
+make hooks  # 每个克隆做一次：每次提交前检查有没有隐私信息
 ```
+
+`scripts/check-private.sh` 会拦下这些内容：邮箱、AWS 访问密钥和账号 ID、私钥、真实的用户目录，以及不是 GitHub noreply 邮箱的提交作者。CI 在每次推送时也会检查。你自己的敏感词（公司名、其他账号名等）写进 `.git/info/private-words`，一行一个。这个文件 git 永远不会提交或推送。
 
 ## 许可证
 
