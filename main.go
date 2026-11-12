@@ -2,7 +2,7 @@
 // auto-locking macOS keychain instead of plaintext files.
 package main
 
-import "github.com/OWNER/keyvault/cmd"
+import "github.com/will-sa/keyvault/cmd"
 
 var version = "dev"
 

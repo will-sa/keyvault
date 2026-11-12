@@ -10,7 +10,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/OWNER/keyvault/internal/keychain"
+	"github.com/will-sa/keyvault/internal/keychain"
 	"github.com/spf13/cobra"
 	"golang.org/x/term"
 )

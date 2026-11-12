@@ -1,4 +1,4 @@
-module github.com/OWNER/keyvault
+module github.com/will-sa/keyvault
 
 go 1.26.2
 

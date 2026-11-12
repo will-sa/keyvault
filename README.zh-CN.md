@@ -46,13 +46,13 @@ aws / SDK ──credential_process──▶ keyvault aws credential prod ──�
 ### Homebrew（推荐）
 
 ```bash
-brew install OWNER/tap/keyvault
+brew install will-sa/tap/keyvault
 brew upgrade keyvault        # 以后更新
 ```
 
 Homebrew 安装的是预先编译好的通用版程序（同时支持 Apple 芯片和 Intel），并用项目证书签了名。你的钥匙串按这张证书识别 keyvault，所以 `brew upgrade` 之后，新版本只需要用钥匙串密码批准一次。下次在终端里运行时，keyvault 会自己问你，见[更新 keyvault](#更新-keyvault)。
 
-`brew install --HEAD OWNER/tap/keyvault` 则会从最新源码编译。源码编译的版本没有签名，每次升级后 macOS 会弹窗问一次，选 **始终允许** 即可。
+`brew install --HEAD will-sa/tap/keyvault` 则会从最新源码编译。源码编译的版本没有签名，每次升级后 macOS 会弹窗问一次，选 **始终允许** 即可。
 
 ### 从源码安装
 
@@ -164,7 +164,7 @@ rm ~/.local/bin/keyvault      # 或：brew uninstall keyvault
 - 跑测试；
 - 编译并签名通用版程序（`make dist`）；
 - 发布 GitHub release；
-- 用[模板](packaging/homebrew/keyvault.rb.tmpl)更新 `OWNER/homebrew-tap` 里的 `Formula/keyvault.rb`。
+- 用[模板](packaging/homebrew/keyvault.rb.tmpl)更新 `will-sa/homebrew-tap` 里的 `Formula/keyvault.rb`。
 
 ```bash
 git tag v0.2.0 && git push origin v0.2.0

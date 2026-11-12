@@ -47,13 +47,13 @@ Keep keys least-privileged regardless.
 ### Homebrew (recommended)
 
 ```bash
-brew install OWNER/tap/keyvault
+brew install will-sa/tap/keyvault
 brew upgrade keyvault        # later updates
 ```
 
 The Homebrew package is a pre-built universal binary (Apple silicon and Intel) signed with the project's certificate. Your keychain trusts keyvault by that certificate, so after `brew upgrade` the new version needs approving once with the keychain password. keyvault asks for it by itself the next time you run it in a terminal; see [Updating keyvault](#updating-keyvault).
 
-`brew install --HEAD OWNER/tap/keyvault` builds the latest source instead. Source builds are not signed, so after every upgrade macOS asks once; choose **Always Allow**.
+`brew install --HEAD will-sa/tap/keyvault` builds the latest source instead. Source builds are not signed, so after every upgrade macOS asks once; choose **Always Allow**.
 
 ### From source
 
@@ -165,7 +165,7 @@ Tag a version and push the tag; [the release workflow](.github/workflows/release
 - tests;
 - builds a signed universal binary (`make dist`);
 - publishes the GitHub release;
-- updates `Formula/keyvault.rb` in `OWNER/homebrew-tap` from [the template](packaging/homebrew/keyvault.rb.tmpl).
+- updates `Formula/keyvault.rb` in `will-sa/homebrew-tap` from [the template](packaging/homebrew/keyvault.rb.tmpl).
 
 ```bash
 git tag v0.2.0 && git push origin v0.2.0
