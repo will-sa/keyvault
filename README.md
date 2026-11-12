@@ -44,12 +44,23 @@ Keep keys least-privileged regardless.
 
 ## Install
 
+### Homebrew (recommended)
+
+```bash
+brew install OWNER/tap/keyvault
+brew upgrade keyvault        # later updates
+```
+
+The Homebrew package is a pre-built universal binary (Apple silicon and Intel) signed with the project's certificate. Your keychain trusts keyvault by that certificate, so after `brew upgrade` the new version needs approving once with the keychain password. keyvault asks for it by itself the next time you run it in a terminal; see [Updating keyvault](#updating-keyvault).
+
+`brew install --HEAD OWNER/tap/keyvault` builds the latest source instead. Source builds are not signed, so after every upgrade macOS asks once; choose **Always Allow**.
+
+### From source
+
 1. **Create a code-signing certificate (once, recommended).** Open Keychain Access and choose **Keychain Access → Certificate Assistant → Create a Certificate…** with these values:
    - Name: `keyvault`
    - Identity Type: **Self Signed Root**
    - Certificate Type: **Code Signing**
-
-   The keychain then trusts keyvault by this certificate. See [Updating keyvault](#updating-keyvault).
 2. **Build and install** (links `~/.local/bin/keyvault`; put `~/.local/bin` on your `PATH`):
 
    ```bash
@@ -145,8 +156,22 @@ Restore every profile with `keyvault aws restore <profile>` (or `aws configure`)
 ```bash
 keyvault touchid disable
 security delete-keychain ~/Library/Keychains/keyvault.keychain-db
-rm ~/.local/bin/keyvault
+rm ~/.local/bin/keyvault      # or: brew uninstall keyvault
 ```
+
+## Releasing (maintainers)
+
+Tag a version and push the tag; [the release workflow](.github/workflows/release.yml) does the rest:
+- tests;
+- builds a signed universal binary (`make dist`);
+- publishes the GitHub release;
+- updates `Formula/keyvault.rb` in `OWNER/homebrew-tap` from [the template](packaging/homebrew/keyvault.rb.tmpl).
+
+```bash
+git tag v0.2.0 && git push origin v0.2.0
+```
+
+The workflow needs the signing certificate as a secret (see the comments in the workflow). **Always sign releases with the same certificate.** Users' keychains trust keyvault by it; a new certificate would mean every user answering a macOS dialog.
 
 ## Development
 

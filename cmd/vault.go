@@ -62,8 +62,20 @@ func ensureApproved() {
 	}
 }
 
-func approve() error {
-	pw, err := readHidden("keyvault keychain password: ")
+func approve() error { return approveWith(false) }
+
+// approveWith approves this build; fromStdin reads the keychain password from
+// stdin (for scripts) instead of the terminal.
+func approveWith(fromStdin bool) error {
+	var pw string
+	var err error
+	if fromStdin {
+		var b []byte
+		b, err = io.ReadAll(io.LimitReader(os.Stdin, 4096))
+		pw = strings.TrimRight(string(b), "\r\n")
+	} else {
+		pw, err = readHidden("keyvault keychain password: ")
+	}
 	if err != nil {
 		return err
 	}
@@ -166,11 +178,15 @@ var approveCmd = &cobra.Command{
 	Use:   "approve",
 	Short: "Let this build read the keychain without prompts (asks the keychain password once)",
 	Long: `macOS remembers which builds of keyvault may read its keychain items by their
-code hash, which changes when keyvault is rebuilt or updated. Approve the
-current build with the keychain password once instead of answering a dialog.
-keyvault also does this by itself when run in a terminal.`,
+code hash, which changes when keyvault is rebuilt or updated (for example by
+brew upgrade). Approve the current build with the keychain password once
+instead of answering a dialog. keyvault also does this by itself when run in a
+terminal.`,
 	Args: cobra.NoArgs,
-	RunE: func(cmd *cobra.Command, args []string) error { return approve() },
+	RunE: func(cmd *cobra.Command, args []string) error {
+		fromStdin, _ := cmd.Flags().GetBool("password-stdin")
+		return approveWith(fromStdin)
+	},
 }
 
 var touchIDCmd = &cobra.Command{
@@ -291,5 +307,6 @@ var listCmd = &cobra.Command{
 func init() {
 	setupCmd.Flags().Int("lock-after", 900, "seconds idle before the keychain locks")
 	statusCmd.Flags().Bool("json", false, "print JSON")
+	approveCmd.Flags().Bool("password-stdin", false, "read the keychain password from stdin (for scripts)")
 	rootCmd.AddCommand(setupCmd, statusCmd, approveCmd, touchIDCmd, getCmd, setCmd, deleteCmd, listCmd)
 }

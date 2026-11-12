@@ -12,6 +12,9 @@ package keychain
 // Exported by Security.framework (SecKeychainItemPriv.h), not in public headers.
 extern OSStatus SecKeychainItemSetAccessWithPassword(SecKeychainItemRef itemRef,
 	SecAccessRef accessRef, UInt32 passwordLength, const void *password);
+// Exported by Security.framework (SecTrustedApplicationPriv.h).
+extern OSStatus SecTrustedApplicationCopyRequirement(SecTrustedApplicationRef appRef,
+	SecRequirementRef *requirement);
 
 // selfCDHash writes this program's code-directory hash as 40 hex digits.
 static OSStatus selfCDHash(char out[41]) {
@@ -58,46 +61,134 @@ static CFDataRef dataOfHex(CFStringRef h) {
 	return d;
 }
 
+// selfRequirement returns this program's designated requirement as text,
+// e.g. `cdhash H"..."` for an unsigned build. The caller frees it.
+static char *selfRequirement(void) {
+	SecCodeRef code = NULL;
+	if (SecCodeCopySelf(kSecCSDefaultFlags, &code)) return NULL;
+	SecRequirementRef req = NULL;
+	OSStatus st = SecCodeCopyDesignatedRequirement(code, kSecCSDefaultFlags, &req);
+	CFRelease(code);
+	if (st) return NULL;
+	CFStringRef text = NULL;
+	st = SecRequirementCopyString(req, kSecCSDefaultFlags, &text);
+	CFRelease(req);
+	if (st || !text) return NULL;
+	CFIndex n = CFStringGetMaximumSizeForEncoding(CFStringGetLength(text), kCFStringEncodingUTF8) + 1;
+	char *buf = malloc(n);
+	if (!CFStringGetCString(text, buf, n, kCFStringEncodingUTF8)) buf[0] = 0;
+	CFRelease(text);
+	return buf;
+}
+
+// decryptTrusts reports (1/0) whether the item's decrypt rules allow a
+// program with requirement req without asking: a rule open to any program,
+// or one listing a program with that requirement. -1 on error.
+static int decryptTrusts(SecKeychainItemRef item, const char *req) {
+	SecAccessRef access = NULL;
+	if (SecKeychainItemCopyAccess(item, &access)) return -1;
+	CFArrayRef dec = SecAccessCopyMatchingACLList(access, kSecACLAuthorizationDecrypt);
+	int ok = (dec && CFArrayGetCount(dec) > 0) ? 0 : 1;
+	CFStringRef want = CFStringCreateWithCString(NULL, req, kCFStringEncodingUTF8);
+	for (CFIndex i = 0; dec && i < CFArrayGetCount(dec) && !ok; i++) {
+		SecACLRef d = (SecACLRef)CFArrayGetValueAtIndex(dec, i);
+		CFArrayRef apps = NULL; CFStringRef desc = NULL; SecKeychainPromptSelector sel = 0;
+		if (SecACLCopyContents(d, &apps, &desc, &sel) != 0) continue;
+		if (!apps) ok = 1;
+		for (CFIndex j = 0; apps && j < CFArrayGetCount(apps) && !ok; j++) {
+			SecTrustedApplicationRef app = (SecTrustedApplicationRef)CFArrayGetValueAtIndex(apps, j);
+			SecRequirementRef r = NULL;
+			if (SecTrustedApplicationCopyRequirement(app, &r) == 0 && r) {
+				CFStringRef t = NULL;
+				if (SecRequirementCopyString(r, kSecCSDefaultFlags, &t) == 0 && t) {
+					if (CFStringCompare(t, want, 0) == kCFCompareEqualTo) ok = 1;
+					CFRelease(t);
+				}
+				CFRelease(r);
+			}
+		}
+		if (apps) CFRelease(apps);
+		if (desc) CFRelease(desc);
+	}
+	CFRelease(want);
+	if (dec) CFRelease(dec);
+	CFRelease(access);
+	return ok;
+}
+
 // approveItem adds partition to the item's partition list (the programs
 // allowed without asking), authorised by the keychain password.
-static OSStatus approveItem(SecKeychainItemRef item, const char *partition, const void *pw, UInt32 pwlen) {
+static OSStatus approveItem(SecKeychainItemRef item, const char *partition, const char *req, const void *pw, UInt32 pwlen) {
+	int changed = 0;
 	SecAccessRef access = NULL;
 	OSStatus st = SecKeychainItemCopyAccess(item, &access);
 	if (st) return st;
-	CFArrayRef acls = SecAccessCopyMatchingACLList(access, kSecACLAuthorizationPartitionID);
-	if (!acls || CFArrayGetCount(acls) == 0) { if (acls) CFRelease(acls); CFRelease(access); return 0; }
-	SecACLRef acl = (SecACLRef)CFArrayGetValueAtIndex(acls, 0);
-	CFArrayRef apps = NULL; CFStringRef desc = NULL; SecKeychainPromptSelector sel = 0;
-	st = SecACLCopyContents(acl, &apps, &desc, &sel);
-	if (st) { CFRelease(acls); CFRelease(access); return st; }
 
-	CFMutableArrayRef parts = CFArrayCreateMutable(NULL, 0, &kCFTypeArrayCallBacks);
-	if (desc) {
-		CFDataRef raw = dataOfHex(desc);
-		if (raw) {
-			CFPropertyListRef pl = CFPropertyListCreateWithData(NULL, raw, kCFPropertyListImmutable, NULL, NULL);
-			if (pl && CFGetTypeID(pl) == CFDictionaryGetTypeID()) {
-				CFArrayRef old = CFDictionaryGetValue(pl, CFSTR("Partitions"));
-				if (old) CFArrayAppendArray(parts, old, CFRangeMake(0, CFArrayGetCount(old)));
+	// 1. Partition list (present on items written by signed programs).
+	CFArrayRef acls = SecAccessCopyMatchingACLList(access, kSecACLAuthorizationPartitionID);
+	if (acls && CFArrayGetCount(acls) > 0) {
+		SecACLRef acl = (SecACLRef)CFArrayGetValueAtIndex(acls, 0);
+		CFArrayRef apps = NULL; CFStringRef desc = NULL; SecKeychainPromptSelector sel = 0;
+		st = SecACLCopyContents(acl, &apps, &desc, &sel);
+		if (st == 0) {
+			CFMutableArrayRef parts = CFArrayCreateMutable(NULL, 0, &kCFTypeArrayCallBacks);
+			if (desc) {
+				CFDataRef raw = dataOfHex(desc);
+				if (raw) {
+					CFPropertyListRef pl = CFPropertyListCreateWithData(NULL, raw, kCFPropertyListImmutable, NULL, NULL);
+					if (pl && CFGetTypeID(pl) == CFDictionaryGetTypeID()) {
+						CFArrayRef old = CFDictionaryGetValue(pl, CFSTR("Partitions"));
+						if (old) CFArrayAppendArray(parts, old, CFRangeMake(0, CFArrayGetCount(old)));
+					}
+					if (pl) CFRelease(pl);
+					CFRelease(raw);
+				}
 			}
-			if (pl) CFRelease(pl);
-			CFRelease(raw);
+			CFStringRef want = CFStringCreateWithCString(NULL, partition, kCFStringEncodingUTF8);
+			if (!CFArrayContainsValue(parts, CFRangeMake(0, CFArrayGetCount(parts)), want)) {
+				CFArrayAppendValue(parts, want);
+				changed = 1;
+			}
+			const void *k[] = { CFSTR("Partitions") };
+			const void *v[] = { parts };
+			CFDictionaryRef dict = CFDictionaryCreate(NULL, k, v, 1, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
+			CFDataRef xml = CFPropertyListCreateData(NULL, dict, kCFPropertyListXMLFormat_v1_0, 0, NULL);
+			CFStringRef newDesc = hexOf(xml);
+			st = SecACLSetContents(acl, apps, newDesc, sel);
+			CFRelease(newDesc); CFRelease(xml); CFRelease(dict); CFRelease(want); CFRelease(parts);
+			if (apps) CFRelease(apps);
+			if (desc) CFRelease(desc);
 		}
 	}
-	CFStringRef want = CFStringCreateWithCString(NULL, partition, kCFStringEncodingUTF8);
-	if (!CFArrayContainsValue(parts, CFRangeMake(0, CFArrayGetCount(parts)), want)) CFArrayAppendValue(parts, want);
-	const void *k[] = { CFSTR("Partitions") };
-	const void *v[] = { parts };
-	CFDictionaryRef dict = CFDictionaryCreate(NULL, k, v, 1, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
-	CFDataRef xml = CFPropertyListCreateData(NULL, dict, kCFPropertyListXMLFormat_v1_0, 0, NULL);
-	CFStringRef newDesc = hexOf(xml);
-	st = SecACLSetContents(acl, apps, newDesc, sel);
-	if (st == 0) st = SecKeychainItemSetAccessWithPassword(item, access, pwlen, pw);
+	if (acls) CFRelease(acls);
 
-	CFRelease(newDesc); CFRelease(xml); CFRelease(dict); CFRelease(want); CFRelease(parts);
-	if (apps) CFRelease(apps);
-	if (desc) CFRelease(desc);
-	CFRelease(acls); CFRelease(access);
+	// 2. Decrypt rules: trust this program when they do not already (signed
+	// builds match by certificate; unsigned ones only by their code hash).
+	if (st == 0 && decryptTrusts(item, req) == 0) {
+		changed = 1;
+		SecTrustedApplicationRef self = NULL;
+		st = SecTrustedApplicationCreateFromPath(NULL, &self);
+		if (st == 0) {
+			CFArrayRef dec = SecAccessCopyMatchingACLList(access, kSecACLAuthorizationDecrypt);
+			for (CFIndex i = 0; dec && i < CFArrayGetCount(dec) && st == 0; i++) {
+				SecACLRef d = (SecACLRef)CFArrayGetValueAtIndex(dec, i);
+				CFArrayRef dApps = NULL; CFStringRef dDesc = NULL; SecKeychainPromptSelector dSel = 0;
+				if (SecACLCopyContents(d, &dApps, &dDesc, &dSel) != 0) continue;
+				if (dApps) { // NULL means any application: leave it
+					CFArrayRef only = CFArrayCreate(NULL, (const void **)&self, 1, &kCFTypeArrayCallBacks);
+					st = SecACLSetContents(d, only, dDesc, dSel);
+					CFRelease(only);
+					CFRelease(dApps);
+				}
+				if (dDesc) CFRelease(dDesc);
+			}
+			if (dec) CFRelease(dec);
+			CFRelease(self);
+		}
+	}
+
+	if (st == 0 && changed) st = SecKeychainItemSetAccessWithPassword(item, access, pwlen, pw);
+	CFRelease(access);
 	return st;
 }
 
@@ -195,12 +286,20 @@ func Approved() (bool, error) {
 	defer C.releaseArray(items)
 	cfp := C.CString(fp)
 	defer C.free(unsafe.Pointer(cfp))
+	creq := C.selfRequirement()
+	if creq == nil {
+		return false, errors.New("reading this program's signing requirement failed")
+	}
+	defer C.free(unsafe.Pointer(creq))
 	for i := 0; i < int(C.arrayCount(items)); i++ {
-		switch C.partitionHas(C.arrayItem(items, C.CFIndex(i)), cfp) {
-		case 0:
-			return false, nil
-		case -1:
-			return false, errors.New("reading an item's access settings failed")
+		item := C.arrayItem(items, C.CFIndex(i))
+		for _, r := range []C.int{C.partitionHas(item, cfp), C.decryptTrusts(item, creq)} {
+			switch r {
+			case 0:
+				return false, nil
+			case -1:
+				return false, errors.New("reading an item's access settings failed")
+			}
 		}
 	}
 	return true, nil
@@ -241,9 +340,17 @@ func ApproveSelf(password string) (int, error) {
 	defer C.releaseArray(items)
 	cfp := C.CString(fp)
 	defer C.free(unsafe.Pointer(cfp))
+	creq := C.selfRequirement()
+	if creq == nil {
+		return 0, errors.New("reading this program's signing requirement failed")
+	}
+	defer C.free(unsafe.Pointer(creq))
 	n := int(C.arrayCount(items))
 	for i := 0; i < n; i++ {
-		if st := C.approveItem(C.arrayItem(items, C.CFIndex(i)), cfp, cpw, C.UInt32(len(password))); st != 0 {
+		if st := C.approveItem(C.arrayItem(items, C.CFIndex(i)), cfp, creq, cpw, C.UInt32(len(password))); st != 0 {
+			if st == -25293 {
+				return i, errors.New("macOS does not let an unsigned build of keyvault be approved with the password; read a secret and choose Always Allow in the dialog instead (signed builds avoid this)")
+			}
 			return i, osErr("changing an item's access settings", st)
 		}
 	}

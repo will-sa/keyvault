@@ -43,12 +43,23 @@ aws / SDK ──credential_process──▶ keyvault aws credential prod ──�
 
 ## 安装
 
+### Homebrew（推荐）
+
+```bash
+brew install OWNER/tap/keyvault
+brew upgrade keyvault        # 以后更新
+```
+
+Homebrew 安装的是预先编译好的通用版程序（同时支持 Apple 芯片和 Intel），并用项目证书签了名。你的钥匙串按这张证书识别 keyvault，所以 `brew upgrade` 之后，新版本只需要用钥匙串密码批准一次。下次在终端里运行时，keyvault 会自己问你，见[更新 keyvault](#更新-keyvault)。
+
+`brew install --HEAD OWNER/tap/keyvault` 则会从最新源码编译。源码编译的版本没有签名，每次升级后 macOS 会弹窗问一次，选 **始终允许** 即可。
+
+### 从源码安装
+
 1. **建一张代码签名证书**（只做一次，推荐）。打开“钥匙串访问”，选菜单 **钥匙串访问 → 证书助理 → 创建证书…**，按下面填写：
    - 名称：`keyvault`
    - 身份类型：**自签名根证书**
    - 证书类型：**代码签名**
-
-   这样钥匙串会按这张证书识别 keyvault，见[更新 keyvault](#更新-keyvault)。
 2. **编译并安装**（会建链接 `~/.local/bin/keyvault`，请把 `~/.local/bin` 加进 `PATH`）：
 
    ```bash
@@ -144,8 +155,22 @@ keyvault status --json
 ```bash
 keyvault touchid disable
 security delete-keychain ~/Library/Keychains/keyvault.keychain-db
-rm ~/.local/bin/keyvault
+rm ~/.local/bin/keyvault      # 或：brew uninstall keyvault
 ```
+
+## 发布新版本（维护者）
+
+打一个版本标签并推送，剩下的由[发布流程](.github/workflows/release.yml)自动完成：
+- 跑测试；
+- 编译并签名通用版程序（`make dist`）；
+- 发布 GitHub release；
+- 用[模板](packaging/homebrew/keyvault.rb.tmpl)更新 `OWNER/homebrew-tap` 里的 `Formula/keyvault.rb`。
+
+```bash
+git tag v0.2.0 && git push origin v0.2.0
+```
+
+发布流程需要把签名证书存成 GitHub secret（说明见流程文件里的注释）。**发布时请一直用同一张证书。** 用户的钥匙串按这张证书识别 keyvault，换了证书，每个用户都得在 macOS 弹窗里重新确认一次。
 
 ## 开发
 

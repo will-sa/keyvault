@@ -1,0 +1,47 @@
+class Keyvault < Formula
+  desc "Keep AWS keys and other secrets in an auto-locking macOS keychain"
+  homepage "https://github.com/@OWNER@/keyvault"
+  url "@URL@"
+  version "@VERSION@"
+  sha256 "@SHA256@"
+  license "Apache-2.0"
+
+  # The release binary is signed with the project's certificate, so the
+  # keychain keeps trusting keyvault across upgrades (only `keyvault approve`
+  # is needed). Builds from source are not signed: after each upgrade macOS
+  # asks once, choose "Always Allow".
+  head do
+    url "https://github.com/@OWNER@/keyvault.git", branch: "main"
+    depends_on "go" => :build
+  end
+
+  depends_on :macos
+
+  def install
+    if build.head?
+      ENV["CGO_ENABLED"] = "1" # Security and LocalAuthentication frameworks
+      system "go", "build", *std_go_args(ldflags: "-X main.version=#{version}")
+    else
+      bin.install "keyvault"
+    end
+  end
+
+  def caveats
+    <<~EOS
+      First time:
+        keyvault setup                # choose a password DIFFERENT from your login password
+        keyvault touchid enable
+        keyvault aws import --all
+
+      After `brew upgrade keyvault`, the new version must be approved once to read
+      the keychain. keyvault asks for the keychain password by itself the next
+      time you run it in a terminal (or run: keyvault approve).
+    EOS
+  end
+
+  test do
+    assert_match version.to_s, shell_output("#{bin}/keyvault --version")
+    ENV["KEYVAULT_KEYCHAIN"] = testpath/"none.keychain-db"
+    assert_match "not created yet", shell_output("#{bin}/keyvault status")
+  end
+end
