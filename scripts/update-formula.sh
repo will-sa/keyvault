@@ -13,7 +13,11 @@ version=${version#v}
 url=${URL:-https://github.com/$owner/keyvault/releases/download/v$version/keyvault-$version-darwin-universal.tar.gz}
 tmp=$(mktemp)
 trap 'rm -f "$tmp"' EXIT
-curl -fsSL "$url" -o "$tmp"
+if [ -n "${GH_TOKEN:-}" ]; then
+  curl -fsSL -H "Authorization: Bearer $GH_TOKEN" -H 'Accept: application/octet-stream' "$url" -o "$tmp"
+else
+  curl -fsSL "$url" -o "$tmp"
+fi
 sha=$(shasum -a 256 "$tmp" | cut -d' ' -f1)
 mkdir -p "$tap/Formula"
 sed -e "s|@OWNER@|$owner|g" -e "s|@URL@|$url|g" -e "s|@VERSION@|$version|g" -e "s|@SHA256@|$sha|g" \
