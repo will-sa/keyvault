@@ -1,6 +1,7 @@
 package cmd
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -10,8 +11,8 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/will-sa/keyvault/internal/keychain"
 	"github.com/spf13/cobra"
+	"github.com/will-sa/keyvault/internal/keychain"
 	"golang.org/x/term"
 )
 
@@ -23,6 +24,8 @@ const (
 
 func exitCode(err error) int {
 	switch {
+	case errors.Is(err, context.Canceled):
+		return 130
 	case errors.Is(err, keychain.ErrNotFound):
 		return exitNotFound
 	case errors.Is(err, keychain.ErrNoKeychain):
@@ -265,7 +268,7 @@ the aws commands.`,
 			return err
 		}
 		ensureApproved()
-		if err := keychain.Set(args[0], v); err != nil {
+		if err := writeSecret(cmd.Context(), args[0], func() error { return keychain.Set(args[0], v) }); err != nil {
 			return err
 		}
 		fmt.Fprintf(os.Stderr, "Stored %s.\n", args[0])
@@ -279,12 +282,19 @@ var deleteCmd = &cobra.Command{
 	Args:  cobra.ExactArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
 		ensureApproved()
-		if err := keychain.Delete(args[0]); err != nil {
+		if err := writeSecret(cmd.Context(), args[0], func() error { return keychain.Delete(args[0]) }); err != nil {
 			return err
 		}
 		fmt.Fprintf(os.Stderr, "Deleted %s.\n", args[0])
 		return nil
 	},
+}
+
+func writeSecret(ctx context.Context, name string, write func() error) error {
+	if strings.HasPrefix(name, "aws/") {
+		return keychain.WithEntryLock(ctx, name, write)
+	}
+	return write()
 }
 
 var listCmd = &cobra.Command{

@@ -97,6 +97,8 @@ static char *kcMessage(OSStatus st) {
 import "C"
 
 import (
+	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -106,6 +108,8 @@ import (
 	"sort"
 	"syscall"
 	"unsafe"
+
+	"github.com/will-sa/keyvault/internal/filelock"
 )
 
 const (
@@ -303,6 +307,26 @@ func Locked() (bool, error) {
 	}
 	defer release(kc)
 	return lockedKC(kc)
+}
+
+// WithEntryLock serializes a multi-step edit without blocking readers, which
+// can include the credential_process used to verify the staged value.
+func WithEntryLock(ctx context.Context, name string, fn func() error) error {
+	if err := CheckName(name); err != nil {
+		return err
+	}
+	vault, err := filepath.EvalSymlinks(KeychainPath())
+	if errors.Is(err, os.ErrNotExist) {
+		return ErrNoKeychain
+	}
+	if err != nil {
+		return err
+	}
+	// Keep the lock beside the vault so replacement of the database file
+	// does not change the lock identity.
+	filename := fmt.Sprintf("%x.lock", sha256.Sum256([]byte(name)))
+	path := filepath.Join(vault+".locks", filename)
+	return filelock.With(ctx, []string{path}, fn)
 }
 
 // withFileLock runs fn while holding a lock shared by every keyvault process,

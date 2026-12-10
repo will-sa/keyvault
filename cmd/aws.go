@@ -8,17 +8,19 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"os/signal"
 	"path/filepath"
 	"strings"
 	"time"
 
-	"github.com/will-sa/keyvault/internal/awsini"
-	"github.com/will-sa/keyvault/internal/keychain"
 	"github.com/aws/aws-sdk-go-v2/aws"
 	awsconfig "github.com/aws/aws-sdk-go-v2/config"
 	"github.com/aws/aws-sdk-go-v2/credentials"
+	"github.com/aws/aws-sdk-go-v2/credentials/processcreds"
 	"github.com/aws/aws-sdk-go-v2/service/sts"
 	"github.com/spf13/cobra"
+	"github.com/will-sa/keyvault/internal/awsini"
+	"github.com/will-sa/keyvault/internal/keychain"
 )
 
 // awsKey is how an AWS access key is stored, under the name aws/<profile>.
@@ -80,19 +82,34 @@ func credentialProcess(profile string) (string, error) {
 
 func isKeyvaultProcess(line string) bool { return strings.Contains(line, "aws credential ") }
 
-// verify logs in through ~/.aws/config only (ignoring the credentials file),
-// so it proves credential_process works.
-func verify(ctx context.Context, profile string) (string, error) {
-	empty := filepath.Join(os.TempDir(), "keyvault-empty-credentials")
-	if err := os.WriteFile(empty, nil, 0600); err != nil {
-		return "", err
+// verifiedProfileConfig checks what the profile will use after plaintext is removed.
+func verifiedProfileConfig(ctx context.Context, cfgPath, profile, process string, k awsKey) (aws.Config, error) {
+	shared, err := awsconfig.LoadSharedConfigProfile(ctx, profile, func(o *awsconfig.LoadSharedConfigOptions) {
+		o.ConfigFiles = []string{cfgPath}
+		o.CredentialsFiles = []string{}
+	})
+	if err != nil {
+		return aws.Config{}, err
+	}
+	if shared.CredentialProcess != process {
+		return aws.Config{}, errors.New("AWS config does not select the expected keyvault credential_process")
 	}
 	cfg, err := awsconfig.LoadDefaultConfig(ctx, awsconfig.WithSharedConfigProfile(profile),
-		awsconfig.WithSharedCredentialsFiles([]string{empty}))
+		awsconfig.WithSharedConfigFiles([]string{cfgPath}), awsconfig.WithSharedCredentialsFiles([]string{}))
 	if err != nil {
-		return "", err
+		return aws.Config{}, err
 	}
-	return callerARN(ctx, cfg)
+	if !aws.IsCredentialsProvider(cfg.Credentials, &processcreds.Provider{}) {
+		return aws.Config{}, errors.New("AWS profile selects another credential source ahead of credential_process")
+	}
+	creds, err := cfg.Credentials.Retrieve(ctx)
+	if err != nil {
+		return aws.Config{}, err
+	}
+	if creds.AccessKeyID != k.AccessKeyID || creds.SecretAccessKey != k.SecretAccessKey || creds.SessionToken != "" {
+		return aws.Config{}, errors.New("credential_process did not return the imported key")
+	}
+	return cfg, nil
 }
 
 func callerARN(ctx context.Context, cfg aws.Config) (string, error) {
@@ -113,57 +130,104 @@ func staticARN(ctx context.Context, k awsKey, region string) (string, error) {
 	return callerARN(ctx, cfg)
 }
 
-// pointProfile writes credential_process (and a region if missing) into
-// ~/.aws/config and removes the profile's plaintext section. It returns a
-// function that undoes the config change.
-func pointProfile(profile, region string) (undo func(), err error) {
+// migrateProfile uses the caller's AWS file locks and takes the entry lock
+// through verification, commit or rollback.
+func migrateProfile(ctx context.Context, cfg, creds *awsini.File, profile, region string, k awsKey, check func(string) error) error {
+	return keychain.WithEntryLock(ctx, awsName(profile), func() error {
+		return migrateLockedProfile(ctx, cfg, creds, profile, region, k, check)
+	})
+}
+
+func migrateLockedProfile(ctx context.Context, cfg, creds *awsini.File, profile, region string, k awsKey, check func(string) error) (err error) {
 	line, err := credentialProcess(profile)
 	if err != nil {
-		return nil, err
+		return err
 	}
-	cfgPath, _, err := awsini.Paths()
+	cfg, err = cfg.RefreshProfile(profile)
 	if err != nil {
-		return nil, err
+		return err
 	}
-	cfg, err := awsini.Load(cfgPath)
-	if err != nil {
-		return nil, err
+	name := awsName(profile)
+	old, err := keychain.Get(name)
+	hadKey := err == nil
+	if err != nil && !errors.Is(err, keychain.ErrNotFound) {
+		return err
 	}
-	old, had := cfg.Get(profile, "credential_process")
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	configSaved := false
+	defer func() {
+		if err == nil {
+			return
+		}
+		var restoreKeyErr error
+		if hadKey {
+			restoreKeyErr = keychain.Set(name, old)
+		} else {
+			restoreKeyErr = keychain.Delete(name)
+		}
+		if restoreKeyErr != nil {
+			err = errors.Join(err, fmt.Errorf("restoring the keychain entry: %w", restoreKeyErr))
+		}
+		if configSaved {
+			if restoreErr := cfg.RestoreProfile(profile); restoreErr != nil {
+				err = errors.Join(err, fmt.Errorf("restoring the AWS config: %w", restoreErr))
+			}
+		}
+	}()
+	// Set can report a read-back failure after writing, so roll back even
+	// when this call returns an error.
+	if err := putAWSKey(profile, k); err != nil {
+		return err
+	}
 	cfg.Set(profile, awsini.ConfigHeader(profile), "credential_process", line)
 	if _, ok := cfg.Get(profile, "region"); !ok && region != "" {
 		cfg.Set(profile, awsini.ConfigHeader(profile), "region", region)
 	}
 	if err := cfg.Save(); err != nil {
-		return nil, err
+		return err
 	}
-	return func() {
-		c, err := awsini.Load(cfgPath)
-		if err != nil {
-			return
+	configSaved = true
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if check != nil {
+		if err := check(line); err != nil {
+			return err
 		}
-		if had {
-			c.Set(profile, awsini.ConfigHeader(profile), "credential_process", old)
-		} else {
-			c.Unset(profile, "credential_process")
-		}
-		_ = c.Save()
-	}, nil
-}
-
-func removePlaintext(profile string) error {
-	_, credPath, err := awsini.Paths()
+	}
+	if err := cfg.CheckProfile(profile); err != nil {
+		return err
+	}
+	creds, err = creds.RefreshProfile(profile)
 	if err != nil {
 		return err
 	}
-	creds, err := awsini.Load(credPath)
-	if err != nil {
+	if err := ctx.Err(); err != nil {
 		return err
 	}
 	if creds.RemoveSection(profile) {
 		return creds.Save()
 	}
 	return nil
+}
+
+func withAWSFiles(ctx context.Context, fn func(configPath, credentialsPath string) error) error {
+	configPath, credentialsPath, err := awsini.Paths()
+	if err != nil {
+		return err
+	}
+	return awsini.WithLock(ctx, configPath, credentialsPath, fn)
+}
+
+// Use the same lock order as migrateProfile: AWS files, then the vault entry.
+func withAWSProfile(ctx context.Context, profile string, fn func(configPath, credentialsPath string) error) error {
+	return withAWSFiles(ctx, func(configPath, credentialsPath string) error {
+		return keychain.WithEntryLock(ctx, awsName(profile), func() error {
+			return fn(configPath, credentialsPath)
+		})
+	})
 }
 
 var awsCmd = &cobra.Command{
@@ -213,12 +277,30 @@ If a step fails the profile is left as it was. Profiles with a session token
 			fmt.Println("No plaintext keys in ~/.aws/credentials.")
 			return nil
 		}
+		ctx := cmd.Context()
 		if !dryRun {
 			ensureApproved()
+			var stop context.CancelFunc
+			ctx, stop = signal.NotifyContext(ctx, os.Interrupt)
+			defer stop()
 		}
 		var ok, failed []string
 		for _, p := range profiles {
-			if err := importProfile(cmd.Context(), p, cfgPath, credPath, dryRun); err != nil {
+			var err error
+			if dryRun {
+				err = importProfile(ctx, p, cfgPath, credPath, true)
+			} else {
+				err = awsini.WithLock(ctx, cfgPath, credPath, func(configPath, credentialsPath string) error {
+					return importProfile(ctx, p, configPath, credentialsPath, false)
+				})
+			}
+			if err != nil {
+				if canceled := ctx.Err(); canceled != nil {
+					if !errors.Is(err, canceled) {
+						err = errors.Join(canceled, err)
+					}
+					return fmt.Errorf("importing profile %q: %w", p, err)
+				}
 				fmt.Fprintf(os.Stderr, "[%s] failed: %v\n", p, err)
 				failed = append(failed, p)
 				continue
@@ -276,26 +358,23 @@ func importProfile(ctx context.Context, p, cfgPath, credPath string, dryRun bool
 		fmt.Printf("[%s] %s, key %s: can import\n", p, before, masked(id))
 		return nil
 	}
-	if err := putAWSKey(p, k); err != nil {
+	if err := migrateProfile(ctx, cfg, creds, p, region, k, func(process string) error {
+		verified, err := verifiedProfileConfig(ctx, cfg.Path, p, process, k)
+		if err != nil {
+			return fmt.Errorf("checking the keychain credentials: %w", err)
+		}
+		after, err := callerARN(ctx, verified)
+		if err != nil {
+			return fmt.Errorf("logging in through the keychain: %w", err)
+		}
+		if after != before {
+			return fmt.Errorf("the keychain login is %s, expected %s", after, before)
+		}
+		return nil
+	}); err != nil {
 		return err
 	}
-	undo, err := pointProfile(p, region)
-	if err != nil {
-		return err
-	}
-	after, err := verify(ctx, p)
-	if err != nil {
-		undo()
-		return fmt.Errorf("logging in through the keychain failed, undone: %w", err)
-	}
-	if after != before {
-		undo()
-		return fmt.Errorf("the keychain login is %s, not %s; undone", after, before)
-	}
-	if err := removePlaintext(p); err != nil {
-		return err
-	}
-	fmt.Printf("[%s] %s, key %s: imported, plaintext removed\n", p, after, masked(id))
+	fmt.Printf("[%s] %s, key %s: imported, plaintext removed\n", p, before, masked(id))
 	return nil
 }
 
@@ -366,13 +445,17 @@ The key is checked with AWS STS first unless --no-verify.`,
 			}
 		}
 		ensureApproved()
-		if err := putAWSKey(p, k); err != nil {
-			return err
-		}
-		if _, err := pointProfile(p, region); err != nil {
-			return err
-		}
-		if err := removePlaintext(p); err != nil {
+		if err := withAWSFiles(ctx, func(cfgPath, credPath string) error {
+			cfg, err := awsini.Load(cfgPath)
+			if err != nil {
+				return err
+			}
+			creds, err := awsini.Load(credPath)
+			if err != nil {
+				return err
+			}
+			return migrateProfile(ctx, cfg, creds, p, region, k, nil)
+		}); err != nil {
 			return err
 		}
 		if who != "" {
@@ -456,33 +539,31 @@ from ~/.aws/config. The keychain copy is kept; remove it with keyvault aws remov
 	RunE: func(cmd *cobra.Command, args []string) error {
 		p := args[0]
 		ensureApproved()
-		k, err := getAWSKey(p)
-		if err != nil {
-			return err
-		}
-		cfgPath, credPath, err := awsini.Paths()
-		if err != nil {
-			return err
-		}
-		creds, err := awsini.Load(credPath)
-		if err != nil {
-			return err
-		}
-		creds.Set(p, awsini.CredentialsHeader(p), "aws_access_key_id", k.AccessKeyID)
-		creds.Set(p, awsini.CredentialsHeader(p), "aws_secret_access_key", k.SecretAccessKey)
-		if err := creds.Save(); err != nil {
-			return err
-		}
-		cfg, err := awsini.Load(cfgPath)
-		if err != nil {
-			return err
-		}
-		cfg.Unset(p, "credential_process")
-		if err := cfg.Save(); err != nil {
-			return err
-		}
-		fmt.Printf("[%s] key %s written back to ~/.aws/credentials\n", p, masked(k.AccessKeyID))
-		return nil
+		return withAWSProfile(cmd.Context(), p, func(cfgPath, credPath string) error {
+			k, err := getAWSKey(p)
+			if err != nil {
+				return err
+			}
+			cfg, err := awsini.Load(cfgPath)
+			if err != nil {
+				return err
+			}
+			creds, err := awsini.Load(credPath)
+			if err != nil {
+				return err
+			}
+			creds.Set(p, awsini.CredentialsHeader(p), "aws_access_key_id", k.AccessKeyID)
+			creds.Set(p, awsini.CredentialsHeader(p), "aws_secret_access_key", k.SecretAccessKey)
+			if err := creds.Save(); err != nil {
+				return err
+			}
+			cfg.Unset(p, "credential_process")
+			if err := cfg.Save(); err != nil {
+				return err
+			}
+			fmt.Printf("[%s] key %s written back to ~/.aws/credentials\n", p, masked(k.AccessKeyID))
+			return nil
+		})
 	},
 }
 
@@ -493,25 +574,23 @@ var awsRemoveCmd = &cobra.Command{
 	RunE: func(cmd *cobra.Command, args []string) error {
 		p := args[0]
 		ensureApproved()
-		if err := keychain.Delete(awsName(p)); err != nil {
-			return err
-		}
-		cfgPath, _, err := awsini.Paths()
-		if err != nil {
-			return err
-		}
-		cfg, err := awsini.Load(cfgPath)
-		if err != nil {
-			return err
-		}
-		if proc, _ := cfg.Get(p, "credential_process"); isKeyvaultProcess(proc) {
-			cfg.Unset(p, "credential_process")
-			if err := cfg.Save(); err != nil {
+		return withAWSProfile(cmd.Context(), p, func(cfgPath, _ string) error {
+			cfg, err := awsini.Load(cfgPath)
+			if err != nil {
 				return err
 			}
-		}
-		fmt.Printf("[%s] removed from the keychain. Deactivate the key itself in the AWS console if it is no longer needed.\n", p)
-		return nil
+			if err := keychain.Delete(awsName(p)); err != nil {
+				return err
+			}
+			if proc, _ := cfg.Get(p, "credential_process"); isKeyvaultProcess(proc) {
+				cfg.Unset(p, "credential_process")
+				if err := cfg.Save(); err != nil {
+					return err
+				}
+			}
+			fmt.Printf("[%s] removed from the keychain. Deactivate the key itself in the AWS console if it is no longer needed.\n", p)
+			return nil
+		})
 	},
 }
 
