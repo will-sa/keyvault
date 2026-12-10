@@ -57,7 +57,11 @@ jobs:
       - name: Update the formula
         env:
           GH_TOKEN: ${{ github.token }}
-        run: scripts/update-formula.sh "${{ github.repository_owner }}" "$GITHUB_REF_NAME" tap
+        run: |
+          gh release download "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" \
+            --pattern "keyvault-*.tar.gz" --dir "$RUNNER_TEMP"
+          archive=$(find "$RUNNER_TEMP" -maxdepth 1 -name 'keyvault-*.tar.gz' -print -quit)
+          ARCHIVE="$archive" scripts/update-formula.sh "${{ github.repository_owner }}" "$GITHUB_REF_NAME" tap
       - name: Push the tap
         working-directory: tap
         run: |

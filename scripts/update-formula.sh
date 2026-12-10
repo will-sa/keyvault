@@ -13,7 +13,9 @@ version=${version#v}
 url=${URL:-https://github.com/$owner/keyvault/releases/download/v$version/keyvault-$version-darwin-universal.tar.gz}
 tmp=$(mktemp)
 trap 'rm -f "$tmp"' EXIT
-if [ -n "${GH_TOKEN:-}" ]; then
+if [ -n "${ARCHIVE:-}" ]; then
+  cp "$ARCHIVE" "$tmp"
+elif [ -n "${GH_TOKEN:-}" ]; then
   curl -fsSL -H "Authorization: Bearer $GH_TOKEN" -H 'Accept: application/octet-stream' "$url" -o "$tmp"
 else
   curl -fsSL "$url" -o "$tmp"
