@@ -6,7 +6,19 @@ keyvault 把 AWS 访问密钥存进系统密钥环，避免写入 `~/.aws/creden
 
 ## Ubuntu
 
-在 Ubuntu 桌面会话里打开终端。keyvault 使用当前用户的 D-Bus Secret Service 和默认密钥环，通常由 GNOME Keyring 提供。AWS CLI 取凭证时，密钥环需要可访问且已解锁。`libsecret-tools` 提供所需的 `secret-tool` 命令。
+在 Ubuntu 桌面会话里打开终端。keyvault 使用当前用户的 D-Bus Secret Service 和默认密钥环，通常由 GNOME Keyring 提供。AWS CLI 取凭证时，密钥环需要可访问且已解锁。
+
+### Homebrew
+
+```bash
+brew install will-sa/tap/keyvault
+keyvault aws set work
+keyvault aws doctor work
+```
+
+Homebrew 会安装匹配架构的预编译 Linux 版和提供 `secret-tool` 的 `libsecret` 依赖。
+
+### 手动安装
 
 从 [GitHub Releases](https://github.com/will-sa/keyvault/releases) 下载并解压对应的安装包。用 `uname -m` 看架构，`x86_64` 选 `linux-amd64`，`aarch64` 选 `linux-arm64`。在解压出的 `keyvault` 所在目录执行以下命令。也可以在仓库里用 Go 1.26.2+ 运行 `make install` 从源码安装。
 

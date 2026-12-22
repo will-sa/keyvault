@@ -16,11 +16,29 @@ import (
 )
 
 const (
-	secretTool        = "/usr/bin/secret-tool"
+	systemSecretTool  = "/usr/bin/secret-tool"
 	secretAppAttr     = "application"
 	secretApplication = "keyvault"
 	secretNameAttr    = "name"
 )
+
+var errSecretToolUnavailable = errors.New("secret-tool is unavailable; reinstall the Homebrew package or install Ubuntu's libsecret-tools")
+
+func secretToolPath() (string, error) {
+	exe, err := os.Executable()
+	if err == nil && filepath.Base(filepath.Dir(exe)) == "bin" {
+		// The Homebrew formula links the helper from libsecret into this keg.
+		// Resolve it beside the binary instead of taking a helper from PATH.
+		companion := filepath.Join(filepath.Dir(exe), "..", "libexec", "keyvault-secret-tool")
+		if path, err := exec.LookPath(companion); err == nil {
+			return path, nil
+		}
+	}
+	if path, err := exec.LookPath(systemSecretTool); err == nil {
+		return path, nil
+	}
+	return "", errSecretToolUnavailable
+}
 
 // WithEntryLock serializes changes while allowing credential_process to read
 // the staged value during verification.
@@ -89,6 +107,10 @@ func runSecretTool(action, name, value string) ([]byte, error) {
 	if err := CheckName(name); err != nil {
 		return nil, err
 	}
+	helper, err := secretToolPath()
+	if err != nil {
+		return nil, err
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), 25*time.Second)
 	defer cancel()
 	args := []string{action}
@@ -99,7 +121,7 @@ func runSecretTool(action, name, value string) ([]byte, error) {
 		args = append(args, "--all")
 	}
 	args = append(args, secretAppAttr, secretApplication, secretNameAttr, name)
-	cmd := exec.CommandContext(ctx, secretTool, args...)
+	cmd := exec.CommandContext(ctx, helper, args...)
 	if action == "store" {
 		cmd.Stdin = strings.NewReader(value)
 	}
@@ -117,7 +139,7 @@ func runSecretTool(action, name, value string) ([]byte, error) {
 		return nil, fmt.Errorf("Secret Service %s: %w (check your desktop session and unlocked keyring)", action, ctx.Err())
 	}
 	if errors.Is(err, os.ErrNotExist) {
-		return nil, errors.New("secret-tool is missing; install Ubuntu's libsecret-tools package")
+		return nil, errSecretToolUnavailable
 	}
 	var exit *exec.ExitError
 	if (action == "lookup" || action == "clear") && errors.As(err, &exit) &&

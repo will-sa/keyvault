@@ -6,7 +6,19 @@ keyvault keeps AWS access keys out of plaintext files such as `~/.aws/credential
 
 ## Ubuntu
 
-Use a terminal inside your Ubuntu desktop session. keyvault uses the user's D-Bus Secret Service and its default keyring, typically provided by GNOME Keyring. The desktop keyring must be available and unlocked for AWS CLI to read a credential. Install `libsecret-tools` to provide `secret-tool`.
+Use a terminal inside your Ubuntu desktop session. keyvault uses the user's D-Bus Secret Service and its default keyring, typically provided by GNOME Keyring. The desktop keyring must be available and unlocked for AWS CLI to read a credential.
+
+### Homebrew
+
+```bash
+brew install will-sa/tap/keyvault
+keyvault aws set work
+keyvault aws doctor work
+```
+
+Homebrew installs the matching prebuilt Linux binary and the `libsecret` dependency that provides `secret-tool`.
+
+### Manual install
 
 Download the archive for your architecture from [GitHub Releases](https://github.com/will-sa/keyvault/releases). Choose `linux-amd64` for `x86_64` or `linux-arm64` for `aarch64` (`uname -m`). Extract it and run the commands below from the directory containing the extracted `keyvault`. To build from source instead, run `make install` with Go 1.26.2+.
 

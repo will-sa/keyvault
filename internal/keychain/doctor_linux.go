@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"time"
@@ -17,10 +16,8 @@ const secretService = "org.freedesktop.Secret.Service"
 
 // CheckSecretTool reports whether the helper used to read keys is executable.
 func CheckSecretTool() error {
-	if _, err := exec.LookPath(secretTool); err != nil {
-		return errors.New("cannot execute /usr/bin/secret-tool; check the libsecret-tools package")
-	}
-	return nil
+	_, err := secretToolPath()
+	return err
 }
 
 // CheckEntry inspects Secret Service metadata without retrieving or unlocking

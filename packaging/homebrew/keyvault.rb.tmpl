@@ -1,10 +1,27 @@
 class Keyvault < Formula
-  desc "Keep AWS keys and other secrets in an auto-locking macOS keychain"
+  desc "Store AWS credentials in the system keyring"
   homepage "https://github.com/@OWNER@/keyvault"
-  url "@URL@"
   version "@VERSION@"
-  sha256 "@SHA256@"
   license "Apache-2.0"
+
+  on_macos do
+    url "__BASE_URL__-darwin-universal.tar.gz"
+    sha256 "@SHA256_DARWIN@"
+  end
+
+  on_linux do
+    depends_on "libsecret"
+
+    on_intel do
+      url "__BASE_URL__-linux-amd64.tar.gz"
+      sha256 "@SHA256_AMD64@"
+    end
+
+    on_arm do
+      url "__BASE_URL__-linux-arm64.tar.gz"
+      sha256 "@SHA256_ARM64@"
+    end
+  end
 
   # The release binary is signed with the project's certificate, so the
   # keychain keeps trusting keyvault across upgrades (only `keyvault approve`
@@ -15,33 +32,49 @@ class Keyvault < Formula
     depends_on "go" => :build
   end
 
-  depends_on :macos
-
   def install
     if build.head?
-      ENV["CGO_ENABLED"] = "1" # Security and LocalAuthentication frameworks
+      ENV["CGO_ENABLED"] = OS.mac? ? "1" : "0"
       system "go", "build", *std_go_args(ldflags: "-X main.version=#{version}")
     else
       bin.install "keyvault"
     end
+
+    libexec.install_symlink Formula["libsecret"].opt_bin/"secret-tool" => "keyvault-secret-tool" if OS.linux?
   end
 
   def caveats
-    <<~EOS
-      First time:
-        keyvault setup                # choose a password DIFFERENT from your login password
-        keyvault touchid enable
-        keyvault aws import --all
+    if OS.linux?
+      <<~EOS
+        Run keyvault from your desktop session with an unlocked Secret Service
+        keyring (for example, GNOME Keyring on Ubuntu).
 
-      After `brew upgrade keyvault`, the new version must be approved once to read
-      the keychain. keyvault asks for the keychain password by itself the next
-      time you run it in a terminal (or run: keyvault approve).
-    EOS
+        To add and check an AWS profile:
+          keyvault aws set work
+          keyvault aws doctor work
+      EOS
+    else
+      <<~EOS
+        First time:
+          keyvault setup                # choose a password DIFFERENT from your login password
+          keyvault touchid enable
+          keyvault aws import --all
+
+        After `brew upgrade keyvault`, the new version must be approved once to read
+        the keychain. keyvault asks for the keychain password by itself the next
+        time you run it in a terminal (or run: keyvault approve).
+      EOS
+    end
   end
 
   test do
     assert_match version.to_s, shell_output("#{bin}/keyvault --version")
-    ENV["KEYVAULT_KEYCHAIN"] = testpath/"none.keychain-db"
-    assert_match "not created yet", shell_output("#{bin}/keyvault status")
+    if OS.linux?
+      assert_path_exists libexec/"keyvault-secret-tool"
+      assert_match "doctor", shell_output("#{bin}/keyvault aws --help")
+    else
+      ENV["KEYVAULT_KEYCHAIN"] = testpath/"none.keychain-db"
+      assert_match "not created yet", shell_output("#{bin}/keyvault status")
+    end
   end
 end

@@ -65,12 +65,7 @@ jobs:
       - name: Update the formula
         env:
           GH_TOKEN: ${{ github.token }}
-        run: |
-          asset="keyvault-${GITHUB_REF_NAME#v}-darwin-universal.tar.gz"
-          gh release download "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" \
-            --pattern "$asset" --dir "$RUNNER_TEMP"
-          archive="$RUNNER_TEMP/$asset"
-          ARCHIVE="$archive" scripts/update-formula.sh "${{ github.repository_owner }}" "$GITHUB_REF_NAME" tap
+        run: scripts/update-formula.sh "$GITHUB_REPOSITORY_OWNER" "$GITHUB_REF_NAME" tap
       - name: Push the tap
         working-directory: tap
         run: |
