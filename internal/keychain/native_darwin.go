@@ -104,7 +104,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"regexp"
 	"sort"
 	"syscall"
 	"unsafe"
@@ -126,23 +125,6 @@ const (
 	unlockService = "keyvault.unlock"
 	unlockAccount = "keyvault.keychain"
 )
-
-var (
-	// ErrNotFound means no secret has that name.
-	ErrNotFound = errors.New("no such secret")
-	// ErrNoKeychain means the keyvault keychain has not been created.
-	ErrNoKeychain = errors.New("the keyvault keychain does not exist yet; run: keyvault setup")
-)
-
-var nameRe = regexp.MustCompile(`^[A-Za-z0-9._@+-]+(/[A-Za-z0-9._@+-]+)*$`)
-
-// CheckName validates a secret name such as "aws/prod" or "myapp/db-password".
-func CheckName(name string) error {
-	if !nameRe.MatchString(name) {
-		return fmt.Errorf("invalid secret name %q (letters, digits, . _ @ + -, parts separated by /)", name)
-	}
-	return nil
-}
 
 // KeychainPath is the keychain that holds the secrets.
 func KeychainPath() string {

@@ -1,7 +1,7 @@
 # Release on a version tag (vX.Y.Z):
 #   1. test on macOS;
-#   2. build one universal binary, signed with the project certificate;
-#   3. attach it to a GitHub release;
+#   2. build a signed universal macOS binary and Linux binaries for amd64 and arm64;
+#   3. attach the three archives to a GitHub release;
 #   4. update Formula/keyvault.rb in <owner>/homebrew-tap.
 #
 # Repository secrets:
@@ -43,12 +43,20 @@ jobs:
           security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$pw" "$kc"
           security list-keychains -d user -s "$kc" $(security list-keychains -d user | tr -d '"')
           rm "$RUNNER_TEMP/cert.p12"
-      - name: Build the release archive
-        run: make dist VERSION="${GITHUB_REF_NAME#v}" SIGN_ID="$SIGN_ID"
+      - name: Build the release archives
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          make dist VERSION="$version" SIGN_ID="$SIGN_ID"
+          make dist-linux VERSION="$version"
       - name: Publish the GitHub release
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create "$GITHUB_REF_NAME" dist/keyvault-*-darwin-universal.tar.gz --title "$GITHUB_REF_NAME" --generate-notes
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          gh release create "$GITHUB_REF_NAME" --verify-tag --title "$GITHUB_REF_NAME" --generate-notes \
+            "dist/keyvault-$version-darwin-universal.tar.gz" \
+            "dist/keyvault-$version-linux-amd64.tar.gz" \
+            "dist/keyvault-$version-linux-arm64.tar.gz"
       - uses: actions/checkout@v7
         with:
           repository: ${{ github.repository_owner }}/homebrew-tap
@@ -58,9 +66,10 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          asset="keyvault-${GITHUB_REF_NAME#v}-darwin-universal.tar.gz"
           gh release download "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" \
-            --pattern "keyvault-*.tar.gz" --dir "$RUNNER_TEMP"
-          archive=$(find "$RUNNER_TEMP" -maxdepth 1 -name 'keyvault-*.tar.gz' -print -quit)
+            --pattern "$asset" --dir "$RUNNER_TEMP"
+          archive="$RUNNER_TEMP/$asset"
           ARCHIVE="$archive" scripts/update-formula.sh "${{ github.repository_owner }}" "$GITHUB_REF_NAME" tap
       - name: Push the tap
         working-directory: tap

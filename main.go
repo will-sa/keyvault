@@ -1,5 +1,4 @@
-// Command keyvault keeps AWS access keys and other secrets in a dedicated,
-// auto-locking macOS keychain instead of plaintext files.
+// Command keyvault stores AWS access keys in the system keyring.
 package main
 
 import "github.com/will-sa/keyvault/cmd"

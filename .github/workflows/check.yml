@@ -15,3 +15,19 @@ jobs:
         with:
           go-version-file: go.mod
       - run: make test
+  ubuntu:
+    strategy:
+      matrix:
+        runner: [ubuntu-22.04, ubuntu-24.04]
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - run: make test build
+      - name: Test AWS credential_process with GNOME Keyring
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends dbus dbus-x11 gnome-keyring libsecret-tools
+          sh scripts/test-linux.sh

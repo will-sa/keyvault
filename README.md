@@ -2,15 +2,33 @@
 
 [中文说明](README.zh-CN.md)
 
-keyvault keeps AWS access keys and other secrets in a dedicated macOS keychain instead of plaintext files such as `~/.aws/credentials`.
+keyvault keeps AWS access keys out of plaintext files such as `~/.aws/credentials`. On macOS it also stores other secrets in a dedicated keychain. On Ubuntu, including Ubuntu desktops in Amazon WorkSpaces, the `keyvault aws` commands use the desktop keyring.
+
+## Ubuntu
+
+Use a terminal inside your Ubuntu desktop session. keyvault uses the user's D-Bus Secret Service and its default keyring, typically provided by GNOME Keyring. The desktop keyring must be available and unlocked for AWS CLI to read a credential. Install `libsecret-tools` to provide `secret-tool`.
+
+Download the archive for your architecture from [GitHub Releases](https://github.com/will-sa/keyvault/releases). Choose `linux-amd64` for `x86_64` or `linux-arm64` for `aarch64` (`uname -m`). Extract it and run the commands below from the directory containing the extracted `keyvault`. To build from source instead, run `make install` with Go 1.26.2+.
+
+```bash
+sudo apt install libsecret-tools
+install -Dm755 ./keyvault "$HOME/.local/bin/keyvault"
+export PATH="$HOME/.local/bin:$PATH"
+keyvault aws set work                     # enter the access key in the terminal
+aws sts get-caller-identity --profile work
+```
+
+Use `keyvault aws import work` if the profile already has a long-lived access key in `~/.aws/credentials`. Both commands configure `credential_process` for that profile. In Amazon WorkSpaces, run them as your desktop user. Headless sessions need access to that user's Secret Service and an unlocked keyring.
+
+Run `keyvault aws doctor work` to check `secret-tool`, the profile's keyring entry, and the configured `credential_process`. The command prints statuses only and exits with a nonzero status when any check fails. Use `aws sts get-caller-identity --profile work` to verify the credentials with AWS.
+
+## macOS
 
 - **Auto-locks.** The keychain locks itself after 15 minutes idle and when the Mac sleeps.
 - **Trusts only keyvault.** Other programs, including `/usr/bin/security`, must ask before reading its items.
 - **Touch ID.** Unlock with Touch ID or Apple Watch instead of typing the keychain password. Concurrent requests share one prompt.
 - **Drop-in for AWS.** AWS CLI and SDKs fetch keys through `credential_process`. Profile names, scripts and tools stay the same.
 - **Any secret.** `keyvault get/set` for database passwords, API tokens and the like.
-
-macOS only.
 
 ## How it works
 
@@ -163,7 +181,7 @@ rm ~/.local/bin/keyvault      # or: brew uninstall keyvault
 
 Tag a version and push the tag; [the release workflow](.github/workflows/release.yml) does the rest:
 - tests;
-- builds a signed universal binary (`make dist`);
+- builds a signed universal macOS archive (`make dist`) and Ubuntu archives for amd64 and arm64 (`make dist-linux`);
 - publishes the GitHub release;
 - updates `Formula/keyvault.rb` in `will-sa/homebrew-tap` from [the template](packaging/homebrew/keyvault.rb.tmpl).
 

@@ -2,15 +2,33 @@
 
 [English](README.md)
 
-keyvault 把 AWS 访问密钥和其他密钥存进一个专用的 macOS 钥匙串，不再放在 `~/.aws/credentials` 这类明文文件里。
+keyvault 把 AWS 访问密钥存进系统密钥环，避免写入 `~/.aws/credentials` 这类明文文件。macOS 版还支持其他密钥和 SSH。Ubuntu 版（包括 Amazon WorkSpaces 的 Ubuntu 桌面）通过桌面密钥环提供 `keyvault aws` 命令。
+
+## Ubuntu
+
+在 Ubuntu 桌面会话里打开终端。keyvault 使用当前用户的 D-Bus Secret Service 和默认密钥环，通常由 GNOME Keyring 提供。AWS CLI 取凭证时，密钥环需要可访问且已解锁。`libsecret-tools` 提供所需的 `secret-tool` 命令。
+
+从 [GitHub Releases](https://github.com/will-sa/keyvault/releases) 下载并解压对应的安装包。用 `uname -m` 看架构，`x86_64` 选 `linux-amd64`，`aarch64` 选 `linux-arm64`。在解压出的 `keyvault` 所在目录执行以下命令。也可以在仓库里用 Go 1.26.2+ 运行 `make install` 从源码安装。
+
+```bash
+sudo apt install libsecret-tools
+install -Dm755 ./keyvault "$HOME/.local/bin/keyvault"
+export PATH="$HOME/.local/bin:$PATH"
+keyvault aws set work                     # 在终端按提示输入访问密钥
+aws sts get-caller-identity --profile work
+```
+
+如果 `~/.aws/credentials` 里已有长期访问密钥，可以用 `keyvault aws import work` 迁移。两个命令都会为该 profile 配置 `credential_process`。在 Amazon WorkSpaces 上，用登录桌面的账号运行这些命令。SSH 或其他无桌面会话需要能访问该账号的 Secret Service，且密钥环已解锁。
+
+用 `keyvault aws doctor work` 检查 `secret-tool`、密钥环条目和 `credential_process` 配置。命令只输出诊断状态，任一检查失败时返回非零退出码。要向 AWS 验证凭证，请运行 `aws sts get-caller-identity --profile work`。
+
+## macOS
 
 - **自动上锁**：空闲 15 分钟或 Mac 睡眠时，钥匙串自动上锁。
 - **只信任 keyvault**：其他程序（包括 `/usr/bin/security`）读取时，系统都会弹窗询问。
 - **指纹解锁**：可以用 Touch ID 或 Apple Watch 代替输入钥匙串密码；多个请求同时到达时只问一次。
 - **AWS 无缝替换**：AWS CLI 和各种 SDK 通过 `credential_process` 取密钥，profile 名字、脚本和工具都不用改。
 - **任意密钥**：数据库密码、API token 等，用 `keyvault get/set` 存取。
-
-只支持 macOS。
 
 ## 工作原理
 

@@ -402,7 +402,8 @@ var awsSetCmd = &cobra.Command{
 	Long: `Store an access key for a profile and add credential_process to ~/.aws/config.
 At a terminal you type the Access Key ID and the secret (without echo). With --stdin
 the key is read as JSON: {"AccessKeyId": "...", "SecretAccessKey": "..."}.
-The key is checked with AWS STS first unless --no-verify.`,
+The key is checked with AWS STS first unless --no-verify. The configured
+credential_process is checked before an existing plaintext key is removed.`,
 	Example: `  keyvault aws set prod
   other-tool | keyvault aws set prod --stdin`,
 	Args: cobra.ExactArgs(1),
@@ -454,7 +455,10 @@ The key is checked with AWS STS first unless --no-verify.`,
 			if err != nil {
 				return err
 			}
-			return migrateProfile(ctx, cfg, creds, p, region, k, nil)
+			return migrateProfile(ctx, cfg, creds, p, region, k, func(process string) error {
+				_, err := verifiedProfileConfig(ctx, cfgPath, p, process, k)
+				return err
+			})
 		}); err != nil {
 			return err
 		}

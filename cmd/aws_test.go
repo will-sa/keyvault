@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -64,6 +65,9 @@ func TestVerifiedProfileConfigRequiresExpectedProcessAndKey(t *testing.T) {
 
 func useTestVault(t *testing.T) {
 	t.Helper()
+	if runtime.GOOS != "darwin" {
+		t.Skip("requires a temporary macOS keychain")
+	}
 	dir := t.TempDir()
 	vault := filepath.Join(dir, "vault.keychain-db")
 	const password = "temporary-test-password"

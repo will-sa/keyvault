@@ -10,7 +10,8 @@ SIGN_ID ?=
 .PHONY: build
 build:
 	go build -trimpath $(LDFLAGS) -o $(BIN) .
-	@if [ -n "$(SIGN_ID)" ]; then \
+	@if [ "$$(uname -s)" != Darwin ]; then exit 0; fi; \
+	if [ -n "$(SIGN_ID)" ]; then \
 		codesign --force --sign "$(SIGN_ID)" --identifier keyvault $(BIN) && echo "signed with $(SIGN_ID)"; \
 	else \
 		echo "note: unsigned build (set SIGN_ID, see README)"; \
@@ -28,6 +29,20 @@ dist:
 	cp LICENSE README.md README.zh-CN.md dist/stage/
 	tar -C dist/stage -czf dist/keyvault-$(VERSION)-darwin-universal.tar.gz .
 	@echo "dist/keyvault-$(VERSION)-darwin-universal.tar.gz"
+
+# Linux release archives use the desktop Secret Service at run time.
+.PHONY: dist-linux
+dist-linux:
+	@set -eu; \
+	for arch in amd64 arm64; do \
+		stage=dist/stage-linux-$$arch; \
+		archive=dist/keyvault-$(VERSION)-linux-$$arch.tar.gz; \
+		mkdir -p "$$stage"; \
+		GOOS=linux GOARCH=$$arch CGO_ENABLED=0 go build -trimpath $(LDFLAGS) -o "$$stage/keyvault" .; \
+		cp LICENSE README.md README.zh-CN.md "$$stage/"; \
+		COPYFILE_DISABLE=1 tar --format=ustar -C "$$stage" -czf "$$archive" keyvault LICENSE README.md README.zh-CN.md; \
+		printf '%s\n' "$$archive"; \
+	done
 
 .PHONY: install
 install: build
